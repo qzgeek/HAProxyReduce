@@ -1,7 +1,6 @@
 package top.zient.haproxyreduce.paper
 
 import com.comphenix.protocol.ProtocolLibrary
-import com.comphenix.protocol.reflect.FuzzyReflection
 import io.netty.channel.*
 import org.bstats.bukkit.Metrics
 import org.bukkit.event.EventHandler
@@ -26,9 +25,7 @@ class PaperMain : JavaPlugin(), Listener {
     private val logger: Logger = LoggerFactory.getLogger("HAProxyReduce")
     private var dataDir: Path? = null
     private var serverType = "Unknown"
-    private var handlerField: Field? = null
-    private var injectorInitializer: ChannelInboundHandler? = null
-    private var originalHandler: ChannelInboundHandler? = null
+    private var listenerKey: net.kyori.adventure.key.Key? = null
     private lateinit var config: Config
     private lateinit var hotReloader: ConfigHotReloader
 
@@ -212,64 +209,37 @@ class PaperMain : JavaPlugin(), Listener {
     }
 
     /**
-     * 基于ProtocolLib内部机制注入通道处理器
+     * 基于 Paper ChannelInitializeListener API 注入通道处理器（兼容 Paper 1.21+）
+     * 通过反射调用内部 API
      */
     private fun inject(): Boolean {
         try {
             uninject()
 
-            val networkManagerInjectorClass =
-                Class.forName("com.comphenix.protocol.injector.netty.manager.NetworkManagerInjector")
-            val injectionChannelInitializerClass =
-                Class.forName("com.comphenix.protocol.injector.netty.manager.InjectionChannelInitializer")
+            val listenerKey = net.kyori.adventure.key.Key.key("haproxyreduce", "channel-init")
 
-            val pm = ProtocolLibrary.getProtocolManager()
-            val injectorField = FuzzyReflection.fromObject(pm, true)
-                .getFieldByType("networkManagerInjector", networkManagerInjectorClass)
-            injectorField.setAccessible(true)
-            val networkManagerInjector = injectorField.get(pm)
-
-            val injectorInitializerField = FuzzyReflection.fromClass(networkManagerInjectorClass, true)
-                .getFieldByType("pipelineInjectorHandler", injectionChannelInitializerClass)
-            injectorInitializerField.setAccessible(true)
-            this.injectorInitializer = injectorInitializerField.get(networkManagerInjector) as ChannelInboundHandler?
-
-            this.handlerField = FuzzyReflection.fromClass(injectionChannelInitializerClass, true)
-                .getFieldByType("handler", ChannelInboundHandler::class.java)
-            handlerField!!.setAccessible(true)
-            this.originalHandler = handlerField!!.get(injectorInitializer) as ChannelInboundHandler?
-
-            // 创建代理处理器拦截channelActive事件
-            val proxyHandler = Proxy.newProxyInstance(
-                javaClass.getClassLoader(),
-                arrayOf<Class<*>>(ChannelInboundHandler::class.java),
-                object : InvocationHandler {
-                    @Throws(Throwable::class)
-                    override fun invoke(proxy: Any?, method: Method, args: Array<Any?>): Any? {
-                        if ("channelActive" == method.name && args.isNotEmpty() && args[0] is ChannelHandlerContext) {
-                            val ctx = args[0] as ChannelHandlerContext
-                            // 恢复原始处理器并注入我们的检测器
-                            ctx.pipeline().remove(proxy as ChannelHandler?)
-                                .addFirst("protocol_lib_inbound_inject", originalHandler)
-
-                            val result = method.invoke(originalHandler, *args)
-                            doInject(ctx.channel())
-                            return result
-                        }
-                        return method.invoke(originalHandler, *args)
-                    }
+            // 通过反射注册 ChannelInitializeListener
+            val holderClass = Class.forName("io.papermc.paper.network.ChannelInitializeListenerHolder")
+            val listenerInterface = Class.forName("io.papermc.paper.network.ChannelInitializeListener")
+            
+            // 创建动态代理实现 ChannelInitializeListener 接口
+            val proxyListener = java.lang.reflect.Proxy.newProxyInstance(
+                listenerInterface.classLoader,
+                arrayOf(listenerInterface)
+            ) { _, method, args ->
+                if (method.name == "afterInitChannel" && args != null && args.isNotEmpty()) {
+                    doInject(args[0] as Channel)
                 }
-            ) as ChannelInboundHandler
-
-            val field = handlerField ?: run {
-                logger.error(LogMessages.HANDLER_FIELD_NULL)
-                return false
+                null
             }
-            field.set(injectorInitializer, proxyHandler)
+
+            val addMethod = holderClass.getMethod("addListener", net.kyori.adventure.key.Key::class.java, listenerInterface)
+            addMethod.invoke(null, listenerKey, proxyListener)
+            this.listenerKey = listenerKey
             logger.debug(LogMessages.CHANNEL_INJECTION_SUCCESS)
             return true
         } catch (e: Exception) {
-            logger.error("注入处理器失败", e)
+            logger.error(LogMessages.CHANNEL_INJECTION_FAILED, e)
             return false
         }
     }
@@ -309,17 +279,16 @@ class PaperMain : JavaPlugin(), Listener {
     }
 
     /**
-     * 解除注入，恢复原始状态
+     * 解除注入，移除监听器
      */
     private fun uninject() {
-        if (handlerField != null && injectorInitializer != null && originalHandler != null) {
+        listenerKey?.let { key ->
             try {
-                handlerField!!.set(injectorInitializer, originalHandler)
-            } catch (e: Exception) {
-                logger.warn("解除注入失败", e)
-            }
-            injectorInitializer = null
-            originalHandler = null
+                val holderClass = Class.forName("io.papermc.paper.network.ChannelInitializeListenerHolder")
+                val removeMethod = holderClass.getMethod("removeListener", net.kyori.adventure.key.Key::class.java)
+                removeMethod.invoke(null, key)
+            } catch (_: Exception) { }
+            listenerKey = null
         }
     }
 
