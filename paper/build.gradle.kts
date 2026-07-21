@@ -1,11 +1,11 @@
 plugins {
     kotlin("jvm")
-    id("com.gradleup.shadow") version "8.3.5"
+    id("com.gradleup.shadow") version "9.0.0-beta10"
 }
 
 val nettyVersion: String = findProperty("nettyVersion") as String? ?: "4.1.79.Final"
-val paperApiVersion: String = findProperty("paperApiVersion") as String? ?: "1.20.1-R0.1-SNAPSHOT"
-val spigotApiVersion: String = findProperty("spigotApiVersion") as String? ?: "1.20.1-R0.1-SNAPSHOT"
+val paperApiVersion: String = findProperty("paperApiVersion") as String? ?: "1.21.4-R0.1-SNAPSHOT"
+val spigotApiVersion: String = findProperty("spigotApiVersion") as String? ?: "1.21.4-R0.1-SNAPSHOT"
 val protocolLibVersion: String = findProperty("protocolLibVersion") as String? ?: "5.4.0"
 val bstatsBukkitVersion: String = findProperty("bstatsBukkitVersion") as String? ?: "3.0.2"
 
@@ -55,5 +55,5 @@ repositories {
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(25)
 }

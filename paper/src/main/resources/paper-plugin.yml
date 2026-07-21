@@ -1,7 +1,7 @@
 ﻿name: HAProxyReduce
 version: ${version}
 main: top.zient.haproxyreduce.paper.PaperMain
-api-version: 1.20
+api-version: "1.21"
 description: 同时支持代理和直连连接
 authors: [Wuchang325]
 load: STARTUP
