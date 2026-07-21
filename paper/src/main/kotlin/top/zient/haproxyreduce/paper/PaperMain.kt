@@ -114,10 +114,26 @@ class PaperMain : JavaPlugin(), Listener {
         }
         hotReloader.start(config)
 
-        // 注册命令
+        // 注册命令 (Paper 1.21+ 不支持 getCommand，反射获取 commandMap)
         val cmdExecutor = PaperCommands(this)
-        this.getCommand("haproxyreload")?.setExecutor(cmdExecutor)
-        this.getCommand("haproxystatus")?.setExecutor(cmdExecutor)
+        val commandMapField = server.javaClass.getDeclaredField("commandMap")
+        commandMapField.isAccessible = true
+        val bukkitCommandMap = commandMapField.get(server) as org.bukkit.command.CommandMap
+        // 用 Bukkit Command 包装 CommandExecutor
+        val reloadCmd = object : org.bukkit.command.Command("haproxyreload", "手动重载 HAProxyReduce 配置", "/haproxyreload", emptyList()) {
+            override fun execute(sender: org.bukkit.command.CommandSender, label: String, args: Array<String>): Boolean {
+                return cmdExecutor.onCommand(sender, this, label, args)
+            }
+        }
+        reloadCmd.permission = "haproxyreduce.reload"
+        val statusCmd = object : org.bukkit.command.Command("haproxystatus", "显示 HAProxyReduce 状态与统计", "/haproxystatus", emptyList()) {
+            override fun execute(sender: org.bukkit.command.CommandSender, label: String, args: Array<String>): Boolean {
+                return cmdExecutor.onCommand(sender, this, label, args)
+            }
+        }
+        statusCmd.permission = "haproxyreduce.status"
+        bukkitCommandMap.register("haproxyreload", "HAProxyReduce", reloadCmd)
+        bukkitCommandMap.register("haproxystatus", "HAProxyReduce", statusCmd)
 
         if (!inject()) {
             logger.error(LogMessages.CHANNEL_INJECTION_FAILED)
